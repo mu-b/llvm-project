@@ -1,0 +1,41 @@
+# RUN: yaml-bench -canonical %s | FileCheck %s --strict-whitespace
+
+# The content indentation of a block scalar with an indentation indicator is the
+# indentation level of its parent node plus the indicator (YAML 1.2.2, 8.1.1.1).
+# Under the mapping at column 2, `|2` means a content indentation of 4.
+
+# CHECK:      ? !!str "outer"
+# CHECK-NEXT: : !!map {
+# CHECK-NEXT:  ? !!str "key"
+# CHECK-NEXT:  : !!str "text\n",
+# CHECK-NEXT:  ? !!str "wide"
+# CHECK-NEXT:  : !!str " text\n",
+# CHECK-NEXT:  ? !!str "folded"
+# CHECK-NEXT:  : !!str "one two",
+# CHECK-NEXT:  ? !!str "seq"
+# CHECK-NEXT:  : !!seq [
+# CHECK-NEXT:   !!str "in sequence\n",
+# CHECK-NEXT:   !!str "next\n",
+# CHECK-NEXT:  ],
+# CHECK-NEXT:  ? !!str "other"
+# CHECK-NEXT:  : !!str "x",
+# CHECK-NEXT: },
+# CHECK-NEXT: ? !!str "top"
+# CHECK-NEXT: : !!str "  text\n",
+
+outer:
+  key: |2
+    text
+  wide: |3
+      text
+  folded: >-2
+    one
+    two
+  seq:
+  - |2
+    in sequence
+  - |1
+   next
+  other: x
+top: |2
+    text

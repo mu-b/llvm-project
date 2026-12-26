@@ -1733,6 +1733,11 @@ bool Scanner::scanBlockScalar(bool IsLiteral) {
     if (!findBlockScalarIndent(BlockIndent, BlockExitIndent, LineBreaks,
                                IsDone))
       return false;
+  } else {
+    // An indentation indicator is relative to the indentation level of the
+    // parent node (YAML 1.2.2, 8.1.1.1), not an absolute column. A block
+    // scalar that is not inside a block collection has no indentation to add.
+    BlockIndent += BlockExitIndent;
   }
 
   // Scan the block's scalars body.

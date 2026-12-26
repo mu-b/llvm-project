@@ -1,0 +1,10 @@
+# RUN: not yaml-bench -canonical %s 2>&1 | FileCheck %s
+
+# `|2` under the mapping at column 2 puts the content at column 4. A line that is
+# indented more than the mapping but less than that is not part of the scalar.
+
+# CHECK: error: A text line is less indented than the block scalar
+
+outer:
+  key: |2
+   text

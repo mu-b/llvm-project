@@ -7,10 +7,12 @@
 //===----------------------------------------------------------------------===//
 
 #include "llvm/Support/YAMLParser.h"
+#include "llvm/ADT/SmallString.h"
 #include "llvm/ADT/Twine.h"
 #include "llvm/Support/Casting.h"
 #include "llvm/Support/MemoryBuffer.h"
 #include "llvm/Support/SourceMgr.h"
+#include "llvm/Support/raw_ostream.h"
 #include "gtest/gtest.h"
 
 namespace llvm {
@@ -41,6 +43,57 @@ static void ExpectParseSuccess(StringRef Message, StringRef Input) {
   SourceMgr SM;
   yaml::Stream Stream(Input, SM);
   EXPECT_TRUE(Stream.validate()) << Message << ": " << Input;
+}
+
+// Writes the structure and the scalar values below N in a compact form:
+// {key: value}, [entry, entry], "block scalar" (escaped), plain scalars as
+// they are and ~ for an empty node.
+static void DumpNode(yaml::Node *N, raw_ostream &OS) {
+  if (auto *Map = dyn_cast_or_null<yaml::MappingNode>(N)) {
+    OS << '{';
+    bool First = true;
+    for (yaml::KeyValueNode &KV : *Map) {
+      OS << (First ? "" : ", ");
+      First = false;
+      DumpNode(KV.getKey(), OS);
+      OS << ": ";
+      DumpNode(KV.getValue(), OS);
+    }
+    OS << '}';
+  } else if (auto *Seq = dyn_cast_or_null<yaml::SequenceNode>(N)) {
+    OS << '[';
+    bool First = true;
+    for (yaml::Node &Entry : *Seq) {
+      OS << (First ? "" : ", ");
+      First = false;
+      DumpNode(&Entry, OS);
+    }
+    OS << ']';
+  } else if (auto *Block = dyn_cast_or_null<yaml::BlockScalarNode>(N)) {
+    OS << '"';
+    OS.write_escaped(Block->getValue());
+    OS << '"';
+  } else if (auto *Scalar = dyn_cast_or_null<yaml::ScalarNode>(N)) {
+    SmallString<32> Storage;
+    OS << Scalar->getValue(Storage);
+  } else {
+    OS << '~';
+  }
+}
+
+// Parses the single document in Input and returns what DumpNode writes for it,
+// or "error" if the input is not accepted.
+static std::string ParseAndDump(StringRef Input) {
+  SourceMgr SM;
+  SM.setDiagHandler(SuppressDiagnosticsOutput);
+  yaml::Stream Stream(Input, SM);
+  std::string Result;
+  raw_string_ostream OS(Result);
+  for (yaml::Document &Doc : Stream)
+    DumpNode(Doc.getRoot(), OS);
+  if (Stream.failed())
+    return "error";
+  return Result;
 }
 
 TEST(YAMLParser, ParsesEmptyArray) {
@@ -202,6 +255,110 @@ TEST(YAMLParser, ParsesBlockLiteralScalars) {
   ExpectParseError("Invalid block scalar header", "test: | failure");
   ExpectParseError("Invalid line indentation", "test: |\n  First line\n Error");
   ExpectParseError("Long leading space line", "test: |\n   \n  Test\n");
+}
+
+TEST(YAMLParser, BlockScalarIndentationIndicator) {
+  // The content indentation of a block scalar with an indentation indicator is
+  // the indentation level of its parent node plus the indicator (YAML 1.2.2,
+  // 8.1.1.1).
+
+  // The parent is a mapping that is not at the top.
+  EXPECT_EQ(ParseAndDump("outer:\n"
+                         "  key: |2\n"
+                         "    text\n"
+                         "  wide: |3\n"
+                         "      text\n"
+                         "  other: x\n"),
+            "{outer: {key: \"text\\n\", wide: \" text\\n\", other: x}}");
+  EXPECT_EQ(ParseAndDump("a:\n"
+                         "  b:\n"
+                         "    c: |1\n"
+                         "     deep\n"
+                         "    d: >2\n"
+                         "      folded\n"
+                         "      text\n"
+                         "e: |1\n"
+                         " top\n"),
+            "{a: {b: {c: \"deep\\n\", d: \"folded text\\n\"}}, "
+            "e: \"top\\n\"}");
+  // The parent is a sequence, a mapping in a sequence or a sequence in a
+  // sequence.
+  EXPECT_EQ(ParseAndDump("- |2\n"
+                         "  one\n"
+                         "- k: |2\n"
+                         "    two\n"
+                         "  l: >2\n"
+                         "    three\n"
+                         "    four\n"
+                         "- - |2\n"
+                         "    five\n"
+                         "  - six\n"),
+            "[\"one\\n\", {k: \"two\\n\", l: \"three four\\n\"}, "
+            "[\"five\\n\", six]]");
+  // The parent is a sequence that is not indented under its key.
+  EXPECT_EQ(ParseAndDump("k:\n"
+                         "- |2\n"
+                         "  one\n"
+                         "- |3\n"
+                         "   two\n"
+                         "j: y\n"
+                         "m:\n"
+                         "  n:\n"
+                         "  - |2\n"
+                         "    three\n"
+                         "  o: z\n"),
+            "{k: [\"one\\n\", \"two\\n\"], j: y, "
+            "m: {n: [\"three\\n\"], o: z}}");
+  // The parent is an explicit key or value.
+  EXPECT_EQ(ParseAndDump("m:\n"
+                         "  ? |2\n"
+                         "    key\n"
+                         "  : |2\n"
+                         "    value\n"
+                         "  n: x\n"),
+            "{m: {\"key\\n\": \"value\\n\", n: x}}");
+  // Chomping indicators, in both orders, and lines past the indentation.
+  EXPECT_EQ(ParseAndDump("a:\n"
+                         "  b:\n"
+                         "    c: >-2\n"
+                         "      folded\n"
+                         "      text\n"
+                         "    d: |2+\n"
+                         "      keep\n"
+                         "\n"
+                         "    e: |+2\n"
+                         "      more\n"
+                         "        indented\n"
+                         "\n"
+                         "    f: |2-\n"
+                         "      strip\n"
+                         "\n"
+                         "    g: x\n"),
+            "{a: {b: {c: \"folded text\", d: \"keep\\n\\n\", "
+            "e: \"more\\n  indented\\n\\n\", f: \"strip\", g: x}}}");
+  // The block ends where the indentation of its parent is reached.
+  EXPECT_EQ(ParseAndDump("outer:\n"
+                         "  key: |2\n"
+                         "  other: x\n"),
+            "{outer: {key: \"\", other: x}}");
+  EXPECT_EQ(ParseAndDump("outer:\n"
+                         "  key: |2\n"
+                         "    text\n"
+                         "# Comment\n"
+                         "after: 1\n"),
+            "{outer: {key: \"text\\n\"}, after: 1}");
+  // At the top level the indicator and the column are the same.
+  EXPECT_EQ(ParseAndDump("key: |2\n"
+                         "    text\n"),
+            "{key: \"  text\\n\"}");
+  EXPECT_EQ(ParseAndDump("- >1\n"
+                         "  folded\n"),
+            "[\" folded\\n\"]");
+
+  ExpectParseError("Text less indented than the indicator allows",
+                   "outer:\n  key: |2\n   text\n");
+  ExpectParseError("Text less indented than the indicator allows in a sequence",
+                   "- - |2\n   text\n");
 }
 
 TEST(YAMLParser, NullTerminatedBlockScalars) {
