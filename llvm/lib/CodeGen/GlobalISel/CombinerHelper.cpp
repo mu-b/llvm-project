@@ -815,8 +815,9 @@ static void InsertInsnsWithoutSideEffectsBeforeUse(
     return;
   }
 
-  // Otherwise we want the start of the BB
-  Inserter(InsertBB, InsertBB->getFirstNonPHI(), UseMO);
+  // Otherwise we want the start of the BB, but after the EH_LABEL of a landing
+  // pad: the unwinder enters the block at the label.
+  Inserter(InsertBB, InsertBB->SkipPHIsAndLabels(InsertBB->begin()), UseMO);
 }
 } // end anonymous namespace
 

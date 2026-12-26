@@ -8391,10 +8391,10 @@ static void fixupPHIOpBanks(MachineInstr &MI, MachineRegisterInfo &MRI,
       MachineBasicBlock &OpDefBB = *OpDef->getParent();
 
       // Any instruction we insert must appear after all PHIs in the block
-      // for the block to be valid MIR.
+      // for the block to be valid MIR, and after the EH_LABEL of a landing pad.
       MachineBasicBlock::iterator InsertPt = std::next(OpDef->getIterator());
-      if (InsertPt != OpDefBB.end() && InsertPt->isPHI())
-        InsertPt = OpDefBB.getFirstNonPHI();
+      if (OpDef->isPHI())
+        InsertPt = OpDefBB.SkipPHIsAndLabels(InsertPt);
       MIB.setInsertPt(*OpDef->getParent(), InsertPt);
       auto Copy = MIB.buildCopy(Ty, OpReg);
       MRI.setRegBank(Copy.getReg(0), *DstRB);

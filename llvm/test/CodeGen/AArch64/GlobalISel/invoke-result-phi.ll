@@ -123,8 +123,8 @@ define void @unwind_vector_phi(i1 %cond, ptr %src, ptr %out) personality ptr @pe
   ; CHECK-NEXT:   liveins: $x0, $x1
   ; CHECK-NEXT: {{  $}}
   ; CHECK-NEXT:   [[PHI:%[0-9]+]]:_(<4 x i32>) = G_PHI [[LOAD]](<4 x i32>), %bb.2, [[BUILD_VECTOR]](<4 x i32>), %bb.3
-  ; CHECK-NEXT:   [[UV:%[0-9]+]]:_(i32), [[UV1:%[0-9]+]]:_(i32), [[UV2:%[0-9]+]]:_(i32), [[UV3:%[0-9]+]]:_(i32) = G_UNMERGE_VALUES [[PHI]](<4 x i32>)
   ; CHECK-NEXT:   EH_LABEL <mcsymbol >
+  ; CHECK-NEXT:   [[UV:%[0-9]+]]:_(i32), [[UV1:%[0-9]+]]:_(i32), [[UV2:%[0-9]+]]:_(i32), [[UV3:%[0-9]+]]:_(i32) = G_UNMERGE_VALUES [[PHI]](<4 x i32>)
   ; CHECK-NEXT:   G_STORE [[UV]](i32), [[COPY2]](p0) :: (store (i32) into %ir.out, align 16)
   ; CHECK-NEXT:   [[C2:%[0-9]+]]:_(i64) = G_CONSTANT i64 4
   ; CHECK-NEXT:   [[PTR_ADD:%[0-9]+]]:_(p0) = nuw inbounds G_PTR_ADD [[COPY2]], [[C2]](i64)
