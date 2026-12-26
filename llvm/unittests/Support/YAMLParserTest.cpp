@@ -7,10 +7,12 @@
 //===----------------------------------------------------------------------===//
 
 #include "llvm/Support/YAMLParser.h"
+#include "llvm/ADT/SmallString.h"
 #include "llvm/ADT/Twine.h"
 #include "llvm/Support/Casting.h"
 #include "llvm/Support/MemoryBuffer.h"
 #include "llvm/Support/SourceMgr.h"
+#include "llvm/Support/raw_ostream.h"
 #include "gtest/gtest.h"
 
 namespace llvm {
@@ -240,6 +242,146 @@ TEST(YAMLParser, BlockSequenceEOF) {
   SourceMgr SM;
   yaml::Stream Stream("-", SM);
   EXPECT_TRUE(isa_and_present<yaml::SequenceNode>(Stream.begin()->getRoot()));
+}
+
+// Writes the structure and the scalar values below N in a compact form:
+// {key: value}, [entry, entry], plain scalars as they are and ~ for an empty
+// node.
+static void DescribeNode(yaml::Node *N, raw_ostream &OS) {
+  if (auto *Map = dyn_cast_or_null<yaml::MappingNode>(N)) {
+    OS << '{';
+    bool First = true;
+    for (yaml::KeyValueNode &KV : *Map) {
+      OS << (First ? "" : ", ");
+      First = false;
+      DescribeNode(KV.getKey(), OS);
+      OS << ": ";
+      DescribeNode(KV.getValue(), OS);
+    }
+    OS << '}';
+  } else if (auto *Seq = dyn_cast_or_null<yaml::SequenceNode>(N)) {
+    OS << '[';
+    bool First = true;
+    for (yaml::Node &Entry : *Seq) {
+      OS << (First ? "" : ", ");
+      First = false;
+      DescribeNode(&Entry, OS);
+    }
+    OS << ']';
+  } else if (auto *Scalar = dyn_cast_or_null<yaml::ScalarNode>(N)) {
+    SmallString<32> Storage;
+    OS << Scalar->getValue(Storage);
+  } else {
+    OS << '~';
+  }
+}
+
+// Parses the single document in Input and returns what DescribeNode writes for
+// it, or "error" if the input is not accepted.
+static std::string ParseAndDescribe(StringRef Input) {
+  SourceMgr SM;
+  SM.setDiagHandler(SuppressDiagnosticsOutput);
+  yaml::Stream Stream(Input, SM);
+  std::string Result;
+  raw_string_ostream OS(Result);
+  for (yaml::Document &Doc : Stream)
+    DescribeNode(Doc.getRoot(), OS);
+  if (Stream.failed())
+    return "error";
+  return Result;
+}
+
+TEST(YAMLParser, EmptyNodeWithPropertiesThenKey) {
+  // A node that has an anchor or a tag and no content is empty. A key on the
+  // next line at the indentation of the key it belongs to is the next entry of
+  // the same mapping. It is not the first entry of a mapping in the empty node.
+  EXPECT_EQ(ParseAndDescribe("database: &D\n"
+                             "strategy:\n"
+                             "  link: x\n"),
+            "{database: ~, strategy: {link: x}}");
+  EXPECT_EQ(ParseAndDescribe("database: !!map\n"
+                             "strategy:\n"
+                             "  link: x\n"),
+            "{database: ~, strategy: {link: x}}");
+  EXPECT_EQ(ParseAndDescribe("a: &D\n"
+                             "b: 1\n"
+                             "c: 2\n"),
+            "{a: ~, b: 1, c: 2}");
+  EXPECT_EQ(ParseAndDescribe("a: !!str\n"
+                             "b: 1\n"
+                             "c: &D !!str\n"
+                             "d: !!str &E\n"
+                             "e: 2\n"),
+            "{a: ~, b: 1, c: ~, d: ~, e: 2}");
+  // The same in nested mappings, in a mapping in a sequence and with an
+  // explicit key.
+  EXPECT_EQ(ParseAndDescribe("outer:\n"
+                             "  a: &D\n"
+                             "  b: 1\n"
+                             "  inner:\n"
+                             "    c: !!str\n"
+                             "    d: 2\n"
+                             "  e: &F\n"
+                             "f: 3\n"),
+            "{outer: {a: ~, b: 1, inner: {c: ~, d: 2}, e: ~}, f: 3}");
+  EXPECT_EQ(ParseAndDescribe("- a: &D\n"
+                             "  b: 1\n"
+                             "- c: !!str\n"
+                             "  d: 2\n"),
+            "[{a: ~, b: 1}, {c: ~, d: 2}]");
+  EXPECT_EQ(ParseAndDescribe("? !!str\n"
+                             ": v\n"
+                             "? &D\n"
+                             "k: w\n"),
+            "{~: v, ~: ~, k: w}");
+  // A sequence that is not indented under its key ends at the next key.
+  EXPECT_EQ(ParseAndDescribe("k:\n"
+                             "- &D\n"
+                             "j: y\n"
+                             "m:\n"
+                             "- a\n"
+                             "- !!str\n"
+                             "n: z\n"),
+            "{k: [~], j: y, m: [a, ~], n: z}");
+
+  // An empty node with properties that is not followed by a key at the same
+  // indentation is as before.
+  EXPECT_EQ(ParseAndDescribe("a: &D\n"), "{a: ~}");
+  EXPECT_EQ(ParseAndDescribe("- a: &D\n"
+                             "- b: !!str\n"),
+            "[{a: ~}, {b: ~}]");
+  EXPECT_EQ(ParseAndDescribe("a: &D\n"
+                             "...\n"),
+            "{a: ~}");
+  // Properties with content keep it, including a mapping or a sequence that is
+  // indented, a sequence that is not indented under its key, and properties on
+  // a key.
+  EXPECT_EQ(ParseAndDescribe("a: &D\n"
+                             "  b: 1\n"
+                             "c: 2\n"),
+            "{a: {b: 1}, c: 2}");
+  EXPECT_EQ(ParseAndDescribe("a: !!seq\n"
+                             "- 1\n"
+                             "b: 2\n"),
+            "{a: [1], b: 2}");
+  EXPECT_EQ(ParseAndDescribe("a: &D b\n"
+                             "c: !!str d\n"),
+            "{a: b, c: d}");
+  EXPECT_EQ(ParseAndDescribe("&D a: 1\n"
+                             "!!str b: 2\n"),
+            "{a: 1, b: 2}");
+  EXPECT_EQ(ParseAndDescribe("- &D a: 1\n"
+                             "  b: 2\n"),
+            "[{a: 1, b: 2}]");
+  EXPECT_EQ(ParseAndDescribe("[ &D a: 1, !!str b: 2, c ]\n"),
+            "[{a: 1}, {b: 2}, c]");
+  EXPECT_EQ(ParseAndDescribe("{ a: &D 1, b: !!str , c: 2 }\n"),
+            "{a: 1, b: ~, c: 2}");
+
+  // A key at the indentation of a sequence cannot follow an entry's properties.
+  EXPECT_EQ(ParseAndDescribe("- &D\n"
+                             "a: 1\n"),
+            "error");
 }
 
 // Checks that the given string can be parsed into an identical string inside

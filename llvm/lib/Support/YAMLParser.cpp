@@ -2593,6 +2593,12 @@ parse_property:
                         TagInfo.Range, StrCopy, T.Range);
   }
   case Token::TK_Key:
+    // A key on the same line as the properties comes before them in the token
+    // stream. So after properties, a key that is not the first entry of a block
+    // mapping (it has no TK_BlockMappingStart before it) is an entry of the
+    // enclosing mapping, and the node with the properties is empty.
+    if (AnchorInfo.Kind == Token::TK_Anchor || TagInfo.Kind == Token::TK_Tag)
+      return new (NodeAllocator) NullNode(stream.CurrentDoc);
     // Don't eat the TK_Key, KeyValueNode expects it.
     return new (NodeAllocator)
       MappingNode( stream.CurrentDoc

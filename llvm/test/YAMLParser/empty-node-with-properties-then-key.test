@@ -1,0 +1,23 @@
+# RUN: yaml-bench -canonical %s | FileCheck %s
+
+# A node with properties and no content is empty. A key on the next line at the
+# indentation of the key it belongs to is the next entry of the same mapping,
+# not the first entry of a mapping inside the empty node.
+
+# CHECK:      ? !!str "database"
+# CHECK-NEXT: : !!null null,
+# CHECK-NEXT: ? !!str "strategy"
+# CHECK-NEXT: : !!map {
+# CHECK-NEXT:  ? !!str "link"
+# CHECK-NEXT:  : !!str "x",
+# CHECK-NEXT: },
+# CHECK-NEXT: ? !!str "tagged"
+# CHECK-NEXT: : !!null null,
+# CHECK-NEXT: ? !!str "last"
+# CHECK-NEXT: : !!str "1",
+
+database: &D
+strategy:
+  link: x
+tagged: !!map
+last: 1
